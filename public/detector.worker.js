@@ -91,12 +91,18 @@ function warp(cv, w, h, data, corners, outW, outH) {
   const s = cv.matFromArray(4, 1, cv.CV_32FC2, corners.flatMap((p) => [p[0] * w, p[1] * h]));
   const d = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, outW, 0, outW, outH, 0, outH]);
   const M = cv.getPerspectiveTransform(s, d);
-  const dst = new cv.Mat();
+  const dst = new cv.Mat(), blur = new cv.Mat(), sharp = new cv.Mat();
   try {
-    cv.warpPerspective(src, dst, M, new cv.Size(outW, outH), cv.INTER_LINEAR, cv.BORDER_REPLICATE);
-    return new Uint8ClampedArray(dst.data);
+    cv.warpPerspective(src, dst, M, new cv.Size(outW, outH), cv.INTER_CUBIC, cv.BORDER_REPLICATE);
+    // realce suave (máscara de enfoque) para que el texto se lea mejor
+    cv.GaussianBlur(dst, blur, new cv.Size(0, 0), 1.2);
+    cv.addWeighted(dst, 1.5, blur, -0.5, 0, sharp);
+    // el canal alfa también pasa por el realce: se restaura opaco
+    const out = new Uint8ClampedArray(sharp.data);
+    for (let i = 3; i < out.length; i += 4) out[i] = 255;
+    return out;
   } finally {
-    [src, s, d, M, dst].forEach((m) => m.delete());
+    [src, s, d, M, dst, blur, sharp].forEach((m) => m.delete());
   }
 }
 

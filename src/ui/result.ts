@@ -1,4 +1,4 @@
-import { buildPdf, type Layout } from '../pdf/build';
+import { buildPdf, type Layout, type Scale } from '../pdf/build';
 import { FILTER_LABELS, type Filter, applyFilter } from '../scan/filters';
 import type { Mode } from '../scan/modes';
 import { canShareFile, download, mailtoUrl, shareFile, whatsappUrl } from '../share/share';
@@ -14,6 +14,7 @@ const PREFIX: Record<string, string> = { card2: 'Cedula', card1: 'Tarjeta', page
 export function showResult(root: HTMLElement, mode: Mode, shots: HTMLCanvasElement[], act: ResultActions) {
   let filter: Filter = 'color';
   let layout: Layout = 'sheet';
+  let scale: Scale = 1;
   let file: File | null = null;
   const stamp = new Date().toISOString().slice(0, 10);
   let name = `${PREFIX[mode.id]}_${stamp}`;
@@ -29,6 +30,9 @@ export function showResult(root: HTMLElement, mode: Mode, shots: HTMLCanvasEleme
         </label>
         ${multiCard ? `<label>Formato PDF
           <select id="l"><option value="sheet">Ambas caras en una hoja</option><option value="pages">Una cara por página</option></select>
+        </label>` : ''}
+        ${mode.isCard ? `<label>Tamaño
+          <select id="s"><option value="1">Tamaño real</option><option value="1.5">Ampliado 150%</option></select>
         </label>` : ''}
         <label>Nombre del archivo
           <input id="n" type="text" value="${name}" autocomplete="off" />
@@ -73,7 +77,7 @@ export function showResult(root: HTMLElement, mode: Mode, shots: HTMLCanvasEleme
     // se cede el hilo para que el navegador pinte antes del trabajo pesado
     setTimeout(() => {
       const fname = (name.trim() || 'escaneo').replace(/[\\/:*?"<>|]/g, '_').replace(/\.pdf$/i, '') + '.pdf';
-      const blob = buildPdf(shots, mode, filter, layout);
+      const blob = buildPdf(shots, mode, filter, layout, scale);
       file = new File([blob], fname, { type: 'application/pdf' });
       shareBtn.disabled = dlBtn.disabled = false;
       if (!canShareFile(file)) {
@@ -91,6 +95,10 @@ export function showResult(root: HTMLElement, mode: Mode, shots: HTMLCanvasEleme
   });
   root.querySelector('#l')?.addEventListener('change', (e) => {
     layout = (e.target as HTMLSelectElement).value as Layout;
+    rebuild();
+  });
+  root.querySelector('#s')?.addEventListener('change', (e) => {
+    scale = Number((e.target as HTMLSelectElement).value) as Scale;
     rebuild();
   });
   let t = 0;
