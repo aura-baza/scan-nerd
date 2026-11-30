@@ -150,17 +150,15 @@ export function runCamera(
       flash.classList.add('go');
 
       const c = crop();
-      const full = document.createElement('canvas');
-      full.width = c.vw;
-      full.height = c.vh;
-      const fctx = full.getContext('2d', { willReadFrequently: true })!;
-      fctx.drawImage(video, 0, 0);
-      // esquinas: coordenadas del área visible → coordenadas del video completo
+      // esquinas: coordenadas del área visible → coordenadas normalizadas del video completo
       const corners = lastCorners.map(
         ([nx, ny]) => [(c.sx + nx * c.sw) / c.vw, (c.sy + ny * c.sh) / c.vh] as Pt,
       );
+      const full = await grabFrame(c.vw, c.vh);
+      const fw = full.width, fh = full.height;
+      const fctx = full.getContext('2d', { willReadFrequently: true })!;
       try {
-        const out = await detector.warp(fctx.getImageData(0, 0, c.vw, c.vh), corners, mode.outW, mode.outH);
+        const out = await detector.warp(fctx.getImageData(0, 0, fw, fh), corners, mode.outW, mode.outH);
         const cv = document.createElement('canvas');
         cv.width = out.width;
         cv.height = out.height;
@@ -171,12 +169,43 @@ export function runCamera(
         const cv = document.createElement('canvas');
         cv.width = mode.outW;
         cv.height = mode.outH;
-        const x = corners[0][0] * c.vw, y = corners[0][1] * c.vh;
-        const w = (corners[2][0] - corners[0][0]) * c.vw, h = (corners[2][1] - corners[0][1]) * c.vh;
+        const x = corners[0][0] * fw, y = corners[0][1] * fh;
+        const w = (corners[2][0] - corners[0][0]) * fw, h = (corners[2][1] - corners[0][1]) * fh;
         cv.getContext('2d')!.drawImage(full, x, y, w, h, 0, 0, cv.width, cv.height);
         shots[index] = cv;
       }
       afterShot();
+    }
+
+    /**
+     * Fotograma a la mayor resolución posible. Intenta ImageCapture.takePhoto() (resolución
+     * completa del sensor) y solo lo usa si conserva el encuadre del video; si no, usa el video.
+     */
+    async function grabFrame(vw: number, vh: number): Promise<HTMLCanvasElement> {
+      const cv = document.createElement('canvas');
+      const track = stream?.getVideoTracks()[0];
+      const IC = (window as any).ImageCapture;
+      if (track && IC) {
+        try {
+          const blob: Blob = await new IC(track).takePhoto();
+          const bmp = await createImageBitmap(blob);
+          const sameAspect = Math.abs(bmp.width / bmp.height / (vw / vh) - 1) < 0.01;
+          if (sameAspect && bmp.width > vw) {
+            cv.width = bmp.width;
+            cv.height = bmp.height;
+            cv.getContext('2d', { willReadFrequently: true })!.drawImage(bmp, 0, 0);
+            bmp.close();
+            return cv;
+          }
+          bmp.close();
+        } catch {
+          // takePhoto no soportado o falló: se usa el fotograma del video
+        }
+      }
+      cv.width = vw;
+      cv.height = vh;
+      cv.getContext('2d', { willReadFrequently: true })!.drawImage(video, 0, 0);
+      return cv;
     }
 
     function afterShot() {
@@ -222,10 +251,20 @@ export function runCamera(
       .catch(() => { detectorOk = false; loaded = true; });
 
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false })
       .then(async (s) => {
         if (stopped) { s.getTracks().forEach((t) => t.stop()); return; }
         stream = s;
+        // enfoque continuo si el dispositivo lo permite (mejora la nitidez del texto)
+        const track = s.getVideoTracks()[0];
+        try {
+          const caps = (track.getCapabilities?.() ?? {}) as { focusMode?: string[] };
+          if (caps.focusMode?.includes('continuous')) {
+            await track.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] });
+          }
+        } catch {
+          // no soportado: se sigue con el enfoque por defecto
+        }
         video.srcObject = s;
         await video.play();
         layoutGuide();
